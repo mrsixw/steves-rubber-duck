@@ -46,12 +46,6 @@ DIRECT_TOOL_BY_FAMILY = {
 }
 
 
-MAX_INPUT_BYTES = 500_000
-
-
-DEFAULT_TIMEOUT_SECONDS = 180
-
-
 class RubberDuckError(RuntimeError):
     """Raised when a review request cannot be prepared or executed.
 
@@ -66,6 +60,8 @@ class RubberDuckError(RuntimeError):
     """
 
     def __init__(self, message: str, *, model: str | None = None) -> None:
+        """Record the failure message and the model being attempted, if any."""
+
         super().__init__(message)
         self.model = model
 

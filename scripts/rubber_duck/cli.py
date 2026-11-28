@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 # Imported under an alias because main() has a local named ``report``.
 from rubber_duck import report as report_module
-from rubber_duck.capture import capture_enabled, CAPTURE_ENV, CHANGE_ENV, write_capture
+from rubber_duck.capture import capture_context, capture_enabled, write_capture
 from rubber_duck.catalog import (
     CATALOG_STALE_DAYS,
     catalog_age_days,
@@ -19,11 +19,21 @@ from rubber_duck.catalog import (
 )
 from rubber_duck.common import (
     CALLER_DEFAULT_FAMILY,
-    DEFAULT_TIMEOUT_SECONDS,
     FAMILIES,
-    MAX_INPUT_BYTES,
     ReviewRequest,
     TOOLS,
+)
+from rubber_duck.constants import (
+    CAPTURE_ENV,
+    CHILD_ENV,
+    CHILD_VALUE,
+    DEFAULT_REVIEWERS,
+    DEFAULT_TIMEOUT_SECONDS,
+    ExitCode,
+    MAX_INPUT_BYTES,
+    PANEL_TOOLS_ENV,
+    REVIEWERS_ENV,
+    TIMEOUT_SECONDS_ENV,
 )
 from rubber_duck.panel import panel_slots, perform_panel
 from rubber_duck.report import (
@@ -89,19 +99,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--timeout-seconds",
         type=int,
-        default=int(os.environ.get("RUBBER_DUCK_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)),
+        default=int(os.environ.get(TIMEOUT_SECONDS_ENV, DEFAULT_TIMEOUT_SECONDS)),
     )
     parser.add_argument(
         "--capture",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Debug mode: record the call, packet and each reply under ./.steves-rubber-duck "
+        help="Debug mode: record the call, packet and each reply under .steves-rubber-duck at the "
+        "repo's top level, or in ~ outside a repo "
         f"(default: {CAPTURE_ENV}, else off)",
     )
     parser.add_argument(
         "--change",
         default=None,
-        help=f"Directory grouping captures for one change (default: {CHANGE_ENV}, else the git branch)",
+        help="Directory grouping captures for one change (default: the current git branch)",
     )
     parser.add_argument("--format", dest="output_format", choices=("text", "json"), default="text")
     parser.add_argument("--version", action="version", version=f"steves-rubber-duck {skill_version()} 🦆")
@@ -123,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.list_models:
         report = catalog_report()
         print(json.dumps(report, indent=2) if args.output_format == "json" else render_catalog(report))
-        return 0
+        return ExitCode.OK
 
     if args.check:
         probes = report_module.probe_tools(args.timeout_seconds)
@@ -150,57 +161,57 @@ def main(argv: list[str] | None = None) -> int:
                 icon = "✅🦆" if probe["installed"] else "💤🦆"
                 models = ", ".join(str(choice["model"]) for choice in probe["models"]) or "CLI default"
                 print(f"{icon} {probe['tool']}: {probe['status']} | models: {models}")
-        return 0
+        return ExitCode.OK
 
-    if os.environ.get("RUBBER_DUCK_CHILD") == "1":
+    if os.environ.get(CHILD_ENV) == CHILD_VALUE:
         print("🦆♻️🚫 Nested rubber-duck review refused.", file=sys.stderr)
-        return 5
+        return ExitCode.NESTED
     if not args.caller or not args.kind:
         print("error: --caller and --kind are required unless --check is used", file=sys.stderr)
-        return 2
+        return ExitCode.USAGE
     if args.timeout_seconds <= 0:
         print("error: --timeout-seconds must be positive", file=sys.stderr)
-        return 2
+        return ExitCode.USAGE
 
     artifact = sys.stdin.read()
     if not artifact.strip():
         print("error: review packet on stdin is empty", file=sys.stderr)
-        return 2
+        return ExitCode.USAGE
     if len(artifact.encode("utf-8")) > MAX_INPUT_BYTES:
-        print("error: review packet exceeds 500,000 bytes; split it by subsystem", file=sys.stderr)
-        return 2
+        print(f"error: review packet exceeds {MAX_INPUT_BYTES:,} bytes; split it by subsystem", file=sys.stderr)
+        return ExitCode.USAGE
 
     explicit_panel = args.reviewers is not None
     if explicit_panel:
         raw_count = args.reviewers
     elif args.reviewer != "auto":
         # A forced reviewer is a diagnostic: the environment panel default does not apply.
-        raw_count = "1"
+        raw_count = DEFAULT_REVIEWERS
     else:
-        raw_count = os.environ.get("RUBBER_DUCK_REVIEWERS", "1")
+        raw_count = os.environ.get(REVIEWERS_ENV, DEFAULT_REVIEWERS)
     try:
         reviewers = parse_reviewer_count(raw_count)
     except ValueError:
-        source = "--reviewers" if explicit_panel else "RUBBER_DUCK_REVIEWERS"
+        source = "--reviewers" if explicit_panel else REVIEWERS_ENV
         print(f"error: {source} must be a positive integer or 'all'", file=sys.stderr)
-        return 2
+        return ExitCode.USAGE
     if args.reviewer != "auto" and explicit_panel:
         print("error: --reviewer selects one tool and cannot be combined with --reviewers", file=sys.stderr)
-        return 2
+        return ExitCode.USAGE
 
     explicit_tools = args.panel_tools is not None
     if explicit_tools and reviewers == 1:
         print("error: --panel-tools needs a panel; pass --reviewers 2 or more", file=sys.stderr)
-        return 2
+        return ExitCode.USAGE
     allowed_tools: tuple[str, ...] | None = None
-    raw_tools = args.panel_tools if explicit_tools else os.environ.get("RUBBER_DUCK_PANEL_TOOLS")
+    raw_tools = args.panel_tools if explicit_tools else os.environ.get(PANEL_TOOLS_ENV)
     if reviewers != 1 and raw_tools is not None:
         try:
             allowed_tools = parse_panel_tools(raw_tools)
         except ValueError:
-            source = "--panel-tools" if explicit_tools else "RUBBER_DUCK_PANEL_TOOLS"
+            source = "--panel-tools" if explicit_tools else PANEL_TOOLS_ENV
             print(f"error: {source} must list tools from {','.join(TOOLS)}", file=sys.stderr)
-            return 2
+            return ExitCode.USAGE
 
     caller_family = args.caller_family or CALLER_DEFAULT_FAMILY[args.caller]
     request = ReviewRequest(
@@ -217,13 +228,15 @@ def main(argv: list[str] | None = None) -> int:
             f"family ({caller_family}), so no independent reviewer is possible",
             file=sys.stderr,
         )
-        return 2
+        return ExitCode.USAGE
 
+    capturing = capture_enabled(args.capture)
+    context = capture_context(args.change) if capturing else None
     started = datetime.now(timezone.utc)
     if reviewers != 1:
         panel = perform_panel(request, artifact, reviewers, allowed_tools)
         output = render_panel(panel, args.output_format)
-        code = 0 if panel.reviews or panel.fallback else 4
+        code = ExitCode.OK if panel.reviews or panel.fallback else ExitCode.UNAVAILABLE
         reviews = [("reviewer", result) for result in panel.reviews]
         if panel.fallback:
             reviews.append(("fallback", panel.fallback))
@@ -233,14 +246,14 @@ def main(argv: list[str] | None = None) -> int:
         output = render_success(result, attempts, args.output_format) if result else render_failure(
             attempts, args.output_format
         )
-        code = 0 if result else 4
+        code = ExitCode.OK if result else ExitCode.UNAVAILABLE
         role = "fallback" if result and result.independence == "fresh-session" else "reviewer"
         reviews = [(role, result)] if result else []
     print(output)
 
-    if capture_enabled(args.capture):
+    if context is not None:
         write_capture(
-            change=args.change,
+            context=context,
             started=started,
             call={
                 "version": skill_version(),
@@ -261,6 +274,6 @@ def main(argv: list[str] | None = None) -> int:
             attempts=attempts,
             output=output,
             output_format=args.output_format,
-            exit_code=code,
+            exit_code=int(code),
         )
     return code

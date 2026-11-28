@@ -27,6 +27,8 @@ SPEC.loader.exec_module(duck)
 # that owns a name, because a patch on the entry script does not reach callers.
 duck_agy = sys.modules["rubber_duck.harnesses.agy"]
 duck_capture = sys.modules["rubber_duck.capture"]
+duck_cli = sys.modules["rubber_duck.cli"]
+duck_constants = sys.modules["rubber_duck.constants"]
 duck_catalog = sys.modules["rubber_duck.catalog"]
 duck_discovery = sys.modules["rubber_duck.discovery"]
 duck_process = sys.modules["rubber_duck.process"]
@@ -165,7 +167,7 @@ class IsolatedEnvironmentMixin:
         patcher.start()
         self.addCleanup(patcher.stop)
         # A developer's own panel defaults must not change what these tests run.
-        for name in ("RUBBER_DUCK_REVIEWERS", "RUBBER_DUCK_PANEL_TOOLS", "RUBBER_DUCK_CAPTURE", "RUBBER_DUCK_CAPTURE_CHANGE"):
+        for name in ("RUBBER_DUCK_REVIEWERS", "RUBBER_DUCK_PANEL_TOOLS", "RUBBER_DUCK_CAPTURE"):
             os.environ.pop(name, None)
 
 
@@ -309,7 +311,7 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with mock.patch.dict(os.environ, {"RUBBER_DUCK_CHILD": "1"}):
             with redirect_stderr(stderr):
                 code = duck.main(["--caller", "codex", "--kind", "plan"])
-        self.assertEqual(code, 5)
+        self.assertEqual(code, duck.ExitCode.NESTED)
         self.assertIn("Nested rubber-duck review refused", stderr.getvalue())
 
     def test_check_json_is_machine_readable(self):
@@ -317,7 +319,7 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with mock.patch.object(duck_report, "probe_tools", return_value=[{"tool": "claude", "installed": True, "status": "authenticated"}]):
             with redirect_stdout(stdout):
                 code = duck.main(["--check", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertEqual(json.loads(stdout.getvalue())["providers"][0]["tool"], "claude")
 
     def test_json_success_preserves_structured_metadata(self):
@@ -862,7 +864,7 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with redirect_stdout(stdout):
             code = duck.main(["--list-models", "--format", "json"])
         report = json.loads(stdout.getvalue())
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertEqual(set(report["tools"]), set(duck.TOOLS))
         self.assertFalse(report["stale"])
 
@@ -871,7 +873,7 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with redirect_stdout(stdout):
             code = duck.main(["--list-models"])
         rendered = stdout.getvalue()
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         for tool in duck.TOOLS:
             self.assertIn(tool, rendered)
 
@@ -1114,7 +1116,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_default_stays_single_reviewer(self):
         self.with_tools(("codex", "agy"))
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual(payload["reviewer"], "codex")
         self.assertNotIn("reviews", payload)
@@ -1122,7 +1124,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_panel_runs_one_reviewer_per_family(self):
         self.with_tools(("codex", "agy"))
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual(
             [(item["reviewer"], item["family"]) for item in payload["reviews"]],
@@ -1148,7 +1150,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         self.with_tools(("codex", "copilot"))
         log = self.call_log()
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         copilot = payload["reviews"][1]
         self.assertEqual((copilot["reviewer"], copilot["family"]), ("copilot", "google"))
@@ -1160,7 +1162,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         first, second = (choice.model for choice in duck.configured_models("copilot", "google", "medium")[:2])
         self.with_tools(("codex", "copilot"), FAKE_PLAN_LIMIT_MODEL=first)
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual(payload["reviews"][1]["model"], second)
         self.assertIn(
@@ -1205,13 +1207,13 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_partial_panel_explains_the_empty_slot(self):
         self.with_tools(("codex",))
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertIn("🦆🦆 Panel: 1/2 (codex openai) — google slot: agy: agy is not installed", stdout)
 
     def test_empty_panel_falls_back_to_a_disclosed_fresh_session(self):
         self.with_tools(("claude",))
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual((payload["achieved"], payload["reviews"]), (0, []))
         self.assertEqual(payload["fallback"]["reviewer"], "claude")
@@ -1223,11 +1225,11 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_nothing_available_is_unavailable(self):
         self.with_tools(())
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 4)
+        self.assertEqual(code, duck.ExitCode.UNAVAILABLE)
         self.assertEqual(json.loads(stdout)["status"], "unavailable")
 
         code, text, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2"])
-        self.assertEqual(code, 4)
+        self.assertEqual(code, duck.ExitCode.UNAVAILABLE)
         self.assertIn("🫠🦆 Panel: 0/2 — no reviewer or fallback succeeded", text)
         self.assertIn("   - openai slot: codex: codex is not installed", text)
         self.assertIn("Perform an in-session self-critique", text)
@@ -1277,28 +1279,28 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         ):
             with mock.patch.dict(os.environ, environment):
                 code, _, stderr = run_main([*ANTHROPIC_CALLER, *argv])
-            self.assertEqual(code, 2, argv)
+            self.assertEqual(code, duck.ExitCode.USAGE, argv)
             self.assertIn("positive integer or 'all'", stderr)
 
     def test_forced_reviewer_conflicts_with_an_explicit_panel(self):
         self.with_tools(("codex",))
         for count in ("1", "2"):
             code, _, stderr = run_main([*ANTHROPIC_CALLER, "--reviewer", "codex", "--reviewers", count])
-            self.assertEqual(code, 2, count)
+            self.assertEqual(code, duck.ExitCode.USAGE, count)
             self.assertIn("cannot be combined", stderr)
 
     def test_forced_reviewer_overrides_an_environment_panel_default(self):
         for value in ("2", "lots"):
             self.with_tools(("codex", "agy"), RUBBER_DUCK_REVIEWERS=value)
             code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewer", "agy", "--format", "json"])
-            self.assertEqual(code, 0, value)
+            self.assertEqual(code, duck.ExitCode.OK, value)
             self.assertEqual(json.loads(stdout)["reviewer"], "agy")
 
     def test_panel_tools_restrict_which_clis_review(self):
         self.with_tools(("codex", "copilot"))
         log = self.call_log()
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--panel-tools", "codex"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertIn("🦆🦆 Panel: 1/1 (requested 2; 1 family available) (codex openai)", stdout)
         self.assertEqual(list(log.glob("copilot-*")), [])
 
@@ -1329,7 +1331,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         code, stdout, _ = run_main(
             [*ANTHROPIC_CALLER, "--reviewers", "2", "--panel-tools", "codex", "--format", "json"]
         )
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual(payload["achieved"], 0)
         self.assertEqual(payload["fallback"]["reviewer"], "claude")
@@ -1343,7 +1345,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_panel_tools_environment_is_ignored_for_a_single_reviewer(self):
         self.with_tools(("codex",), RUBBER_DUCK_PANEL_TOOLS="nonsense")
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertEqual(json.loads(stdout)["reviewer"], "codex")
 
     def test_invalid_panel_tools_are_usage_errors(self):
@@ -1358,7 +1360,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         for argv, environment, message in cases:
             with mock.patch.dict(os.environ, environment):
                 code, _, stderr = run_main([*ANTHROPIC_CALLER, *argv])
-            self.assertEqual(code, 2, argv)
+            self.assertEqual(code, duck.ExitCode.USAGE, argv)
             self.assertIn(message, stderr, argv)
 
     def test_error_classification(self):
@@ -1396,21 +1398,30 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
         workdir = tempfile.TemporaryDirectory()
         self.addCleanup(workdir.cleanup)
         self.workdir = Path(workdir.name).resolve()
+        # Outside a repo, captures go to the home directory, so point it at a
+        # throwaway one rather than the developer's real ~.
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.home = Path(home.name).resolve()
+        home_patch = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        home_patch.start()
+        self.addCleanup(home_patch.stop)
         previous = Path.cwd()
         os.chdir(self.workdir)
         self.addCleanup(os.chdir, previous)
-        self.root = self.workdir / duck_capture.CAPTURE_DIR_NAME
+        self.root = self.home / duck_constants.CAPTURE_DIR_NAME
+        self.repo_root = self.workdir / duck_constants.CAPTURE_DIR_NAME
 
     def enable(self, **environment: str) -> None:
-        patcher = mock.patch.dict(os.environ, {duck_capture.CAPTURE_ENV: "1", **environment})
+        patcher = mock.patch.dict(os.environ, {duck_constants.CAPTURE_ENV: "1", **environment})
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def git_branch(self, branch: str) -> None:
         subprocess.run(["git", "init", "-q", "-b", branch], cwd=self.workdir, check=True)
 
-    def only_entry(self, change: str) -> Path:
-        entries = sorted((self.root / change).iterdir())
+    def only_entry(self, change: str, root: Path | None = None) -> Path:
+        entries = sorted(((root or self.root) / change).iterdir())
         self.assertEqual(len(entries), 1, entries)
         return entries[0]
 
@@ -1419,12 +1430,12 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
 
     def test_capture_is_off_by_default(self):
         code, _, stderr = run_main(ANTHROPIC_CALLER)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertFalse(self.root.exists())
         self.assertNotIn("Captured", stderr)
 
     def test_falsy_environment_value_leaves_capture_off(self):
-        self.enable(**{duck_capture.CAPTURE_ENV: "0"})
+        self.enable(**{duck_constants.CAPTURE_ENV: "0"})
         run_main(ANTHROPIC_CALLER)
         self.assertFalse(self.root.exists())
 
@@ -1434,8 +1445,9 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
         packet = "Review this plan\nwith two lines"
         argv = [*ANTHROPIC_CALLER, "--format", "json"]
         code, stdout, stderr = run_main(argv, packet)
-        self.assertEqual(code, 0)
-        entry = self.only_entry("feat-9-contexts")
+        self.assertEqual(code, duck.ExitCode.OK)
+        self.assertFalse(self.root.exists(), "a repo's captures belong in the repo, not ~")
+        entry = self.only_entry("feat-9-contexts", self.repo_root)
         self.assertRegex(entry.name, r"^\d{8}T\d{6}Z-plan$")
         self.assertIn(str(entry), stderr)
         self.assertEqual((entry / "packet.md").read_text(encoding="utf-8"), packet)
@@ -1446,21 +1458,50 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
         self.assertEqual(call["caller"], "claude")
         self.assertEqual(call["kind"], "plan")
         self.assertEqual(call["change"], "feat-9-contexts")
-        self.assertEqual(call["exit_code"], 0)
+        self.assertEqual(call["exit_code"], duck.ExitCode.OK)
         self.assertEqual(call["version"], duck.skill_version())
         self.assertEqual(len(call["reviews"]), 1)
         review = call["reviews"][0]
         self.assertEqual((review["reviewer"], review["role"]), ("codex", "reviewer"))
         self.assertNotIn("review", review)
         self.assertIn("QUACKS GOOD", (entry / review["file"]).read_text(encoding="utf-8"))
-        self.assertEqual((self.root / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "*")
-        self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), duck_capture.PRIVATE_DIR_MODE)
-        self.assertEqual(stat.S_IMODE((entry / "packet.md").stat().st_mode) & 0o077, 0)
+        self.assertEqual(call["repo"], str(self.workdir))
+        self.assertEqual(call["branch"], "feat/9-contexts")
+        self.assertEqual(call["goal"], "Review this plan")
+        summary = (entry / "summary.md").read_text(encoding="utf-8")
+        for expected in (str(self.workdir), "`feat/9-contexts`", "Review this plan", review["file"], "codex"):
+            self.assertIn(expected, summary)
+        self.assertEqual((self.repo_root / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "*")
+        self.assertEqual(stat.S_IMODE(self.repo_root.stat().st_mode), duck_constants.CAPTURE_DIR_MODE)
+        self.assertEqual(stat.S_IMODE((entry / "packet.md").stat().st_mode) & (stat.S_IRWXG | stat.S_IRWXO), 0)
+
+    def test_subdirectory_of_a_repo_captures_at_its_top_level(self):
+        self.enable()
+        self.git_branch("main")
+        nested = self.workdir / "src" / "deep"
+        nested.mkdir(parents=True)
+        os.chdir(nested)
+        run_main(ANTHROPIC_CALLER)
+        entry = self.only_entry("main", self.repo_root)
+        self.assertFalse((nested / duck_constants.CAPTURE_DIR_NAME).exists())
+        self.assertEqual(self.read_call(entry)["cwd"], str(nested))
+
+    def test_outside_a_repo_captures_in_home_with_context(self):
+        self.enable()
+        run_main(ANTHROPIC_CALLER)
+        self.assertFalse(self.repo_root.exists())
+        entry = self.only_entry(duck_constants.NO_REPO)
+        call = self.read_call(entry)
+        self.assertIsNone(call["repo"])
+        self.assertEqual(call["cwd"], str(self.workdir))
+        summary = (entry / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("outside a git repo", summary)
+        self.assertIn(str(self.workdir), summary)
 
     def test_panel_writes_one_file_per_reviewer(self):
-        self.enable(**{duck_capture.CHANGE_ENV: "my change"})
-        code, _, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2"])
-        self.assertEqual(code, 0)
+        self.enable()
+        code, _, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--change", "my change"])
+        self.assertEqual(code, duck.ExitCode.OK)
         entry = self.only_entry("my-change")
         call = self.read_call(entry)
         self.assertEqual(sorted(item["reviewer"] for item in call["reviews"]), ["agy", "codex"])
@@ -1473,18 +1514,18 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
             with self.subTest(argv=argv):
                 shutil.rmtree(self.root, ignore_errors=True)
                 code, _, _ = run_main([*ANTHROPIC_CALLER, *argv])
-                self.assertEqual(code, 0)
-                call = self.read_call(self.only_entry(duck_capture.NO_CHANGE))
+                self.assertEqual(code, duck.ExitCode.OK)
+                call = self.read_call(self.only_entry(duck_constants.NO_REPO))
                 self.assertEqual([(item["role"], item["reviewer"]) for item in call["reviews"]],
                                  [("fallback", "claude")])
 
     def test_failed_review_records_attempts_without_review_files(self):
         self.enable(FAKE_FAIL_TOOL="codex,agy,claude")
         code, _, _ = run_main(ANTHROPIC_CALLER)
-        self.assertEqual(code, 4)
-        entry = self.only_entry(duck_capture.NO_CHANGE)
+        self.assertEqual(code, duck.ExitCode.UNAVAILABLE)
+        entry = self.only_entry(duck_constants.NO_REPO)
         call = self.read_call(entry)
-        self.assertEqual(call["exit_code"], 4)
+        self.assertEqual(call["exit_code"], duck.ExitCode.UNAVAILABLE)
         self.assertEqual(call["reviews"], [])
         self.assertTrue(call["attempts"])
         self.assertEqual(list(entry.glob("0*.md")), [])
@@ -1493,36 +1534,69 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
         run_main([*ANTHROPIC_CALLER, "--capture", "--change", "from-flag"])
         self.only_entry("from-flag")
         shutil.rmtree(self.root)
-        self.enable(**{duck_capture.CHANGE_ENV: "from-env"})
+        self.enable()
         run_main([*ANTHROPIC_CALLER, "--no-capture"])
         self.assertFalse(self.root.exists())
-        run_main([*ANTHROPIC_CALLER, "--change", "from-flag"])
-        self.only_entry("from-flag")
 
     def test_runs_in_the_same_second_get_separate_entries(self):
         self.enable()
-        run_main(ANTHROPIC_CALLER)
-        run_main(ANTHROPIC_CALLER)
-        self.assertEqual(len(list((self.root / duck_capture.NO_CHANGE).iterdir())), 2)
+        frozen = duck_cli.datetime(2026, 11, 28, 12, 15, 30, tzinfo=duck_cli.timezone.utc)
+        with mock.patch.object(duck_cli, "datetime", wraps=duck_cli.datetime) as clock:
+            clock.now.return_value = frozen
+            run_main(ANTHROPIC_CALLER)
+            run_main(ANTHROPIC_CALLER)
+        names = sorted(path.name for path in (self.root / duck_constants.NO_REPO).iterdir())
+        self.assertEqual(names, ["20261128T121530Z-plan", "20261128T121530Z-plan-2"])
+
+    def test_symlinked_capture_root_is_refused_and_its_target_untouched(self):
+        self.enable()
+        self.git_branch("main")
+        target = self.home / "elsewhere"
+        target.mkdir(mode=0o755)
+        before = stat.S_IMODE(target.stat().st_mode)
+        self.repo_root.symlink_to(target)
+        code, stdout, stderr = run_main(ANTHROPIC_CALLER)
+        self.assertEqual(code, duck.ExitCode.OK)
+        self.assertIn("QUACKS GOOD", stdout)
+        self.assertIn("refusing to follow a symlink", stderr)
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), before)
+
+    def test_goal_skips_markdown_headings(self):
+        self.assertEqual(duck_capture.packet_goal("\n# Goal\n\nAdd capture.\n"), "Add capture.")
+        self.assertEqual(duck_capture.packet_goal("# Only a heading"), "# Only a heading")
+        self.assertEqual(duck_capture.packet_goal(" \n"), "")
+
+    def test_dirty_tree_is_recorded(self):
+        self.git_branch("main")
+        (self.workdir / "untracked.txt").write_text("x", encoding="utf-8")
+        self.assertIs(duck_capture.git_context(self.workdir)["dirty"], True)
+
+    def test_empty_home_outside_a_repo_writes_nothing(self):
+        self.enable(HOME="")
+        code, _, stderr = run_main(ANTHROPIC_CALLER)
+        self.assertEqual(code, duck.ExitCode.OK)
+        self.assertIn("HOME is empty", stderr)
+        self.assertFalse(self.repo_root.exists())
 
     def test_unwritable_capture_warns_and_keeps_the_result(self):
         self.enable()
         self.root.write_text("not a directory", encoding="utf-8")
         code, stdout, stderr = run_main(ANTHROPIC_CALLER)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertIn("QUACKS GOOD", stdout)
         self.assertIn("Capture not written", stderr)
 
     def test_dangling_change_symlink_warns_instead_of_looping(self):
-        self.enable(**{duck_capture.CHANGE_ENV: "broken"})
+        self.enable()
         self.root.mkdir()
         (self.root / "broken").symlink_to(self.workdir / "missing")
-        code, _, stderr = run_main(ANTHROPIC_CALLER)
-        self.assertEqual(code, 0)
+        code, _, stderr = run_main([*ANTHROPIC_CALLER, "--change", "broken"])
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertIn("Capture not written", stderr)
 
     def test_long_change_names_are_bounded(self):
-        self.assertEqual(len(duck_capture.safe_name("x" * 500)), duck_capture.MAX_NAME_LENGTH)
+        self.assertEqual(len(duck_capture.safe_name("x" * 500)), duck_constants.MAX_NAME_LENGTH)
 
     def test_detached_head_names_the_commit(self):
         self.git_branch("main")
@@ -1531,7 +1605,31 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with mock.patch.dict(os.environ, env):
             subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.workdir, check=True)
             subprocess.run(["git", "checkout", "-q", "--detach"], cwd=self.workdir, check=True)
-        self.assertRegex(duck_capture.detect_change(self.workdir), r"^detached-[0-9a-f]+$")
+        context = duck_capture.git_context(self.workdir)
+        self.assertRegex(context["change"], r"^detached-[0-9a-f]+$")
+        self.assertEqual((context["branch"], context["head_subject"], context["dirty"]), (None, "x", False))
+
+    def test_missing_git_files_under_no_repo_in_home(self):
+        with mock.patch.dict(os.environ, {"PATH": str(self.workdir)}):
+            context = duck_capture.git_context(self.workdir)
+        self.assertEqual(context["change"], duck_constants.NO_REPO)
+        self.assertEqual(duck_capture.capture_root(context), self.root)
+
+
+class DocstringTests(unittest.TestCase):
+    """Every function and class in the router is documented, private ones included."""
+
+    def test_every_function_has_a_docstring(self):
+        import ast
+
+        missing = []
+        for path in sorted((SCRIPT.parent).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    if not ast.get_docstring(node):
+                        missing.append(f"{path.relative_to(SCRIPT.parent)}:{node.lineno} {node.name}")
+        self.assertEqual(missing, [], "add a docstring to each of these")
 
 
 if __name__ == "__main__":

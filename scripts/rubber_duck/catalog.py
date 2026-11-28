@@ -8,6 +8,13 @@ from datetime import date
 from pathlib import Path
 
 from rubber_duck.common import ModelChoice
+from rubber_duck.constants import (
+    CODEX_MODEL_ENV,
+    MODELS_FILE_ENV,
+    route_env,
+    ROUTE_EFFORT_SUFFIX,
+    ROUTE_MODEL_SUFFIX,
+)
 
 
 MAX_MODELS_PER_ROUTE = 6
@@ -89,7 +96,7 @@ def load_catalog() -> dict:
         still routes.
     """
 
-    path = Path(os.environ.get("RUBBER_DUCK_MODELS_FILE", CATALOG_PATH))
+    path = Path(os.environ.get(MODELS_FILE_ENV, CATALOG_PATH))
     try:
         catalog = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -148,12 +155,13 @@ def configured_models(tool: str, family: str, tier: str) -> tuple[ModelChoice, .
         An entry whose ``model`` is ``None`` means "use the CLI's own default".
     """
 
-    prefix = f"RUBBER_DUCK_{tool.upper()}_{family.upper()}_{tier.upper()}"
-    override = os.environ.get(f"{prefix}_MODEL")
+    model_env = route_env(tool, family, tier, ROUTE_MODEL_SUFFIX)
+    effort_env = route_env(tool, family, tier, ROUTE_EFFORT_SUFFIX)
+    override = os.environ.get(model_env)
     if override is None and tool == "codex":
-        override = os.environ.get("RUBBER_DUCK_CODEX_MODEL")
+        override = os.environ.get(CODEX_MODEL_ENV)
     if override is not None:
-        return (ModelChoice(override or None, os.environ.get(f"{prefix}_EFFORT")),)
+        return (ModelChoice(override or None, os.environ.get(effort_env)),)
 
     catalog = load_catalog()
     entries = (
@@ -163,7 +171,7 @@ def configured_models(tool: str, family: str, tier: str) -> tuple[ModelChoice, .
         .get(family, {})
         .get(tier, [])
     )
-    effort_override = os.environ.get(f"{prefix}_EFFORT")
+    effort_override = os.environ.get(effort_env)
     choices = []
     for entry in entries[:MAX_MODELS_PER_ROUTE]:
         if not isinstance(entry, dict):
