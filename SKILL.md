@@ -111,6 +111,12 @@ Useful controls:
 - `--reviewer <tool>` forces one reviewer for diagnostics. It overrides a
   `RUBBER_DUCK_REVIEWERS` default but cannot be combined with an explicit
   `--reviewers`, whatever its value.
+- `--capture` records the call, the packet and each reviewer's reply under
+  `.steves-rubber-duck/<branch>/<timestamp>-<kind>/` in the working directory.
+  It is a debug mode, off unless `RUBBER_DUCK_CAPTURE=1` is set; pass it only
+  when the user asks to capture or debug the duck, and never pass
+  `--no-capture` to override the user's variable. `--change NAME` (or
+  `RUBBER_DUCK_CAPTURE_CHANGE`) overrides the branch-derived directory name.
 - `--format json` provides structured metadata for automation.
 - `--check --format json` reports installed and authenticated routes without a
   model call.

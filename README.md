@@ -109,6 +109,29 @@ git diff --no-ext-diff | python3 scripts/steves_rubber_duck.py \
 Use `--format json` for automation. Human output is deliberately duck-heavy;
 JSON field names remain conventional and stable. 🦆🤝🤖
 
+### Debug capture 📼🦆
+
+`--capture` (or `RUBBER_DUCK_CAPTURE=1`) records every interaction under the
+working directory, so you can see exactly what the duck was asked and what each
+reviewer said. It is off by default. The flag wins over the variable, so
+`--no-capture` switches off an exported `RUBBER_DUCK_CAPTURE=1` for one run.
+
+```text
+.steves-rubber-duck/
+  .gitignore                        "*", so captures are never committed
+  <change>/                         --change, else RUBBER_DUCK_CAPTURE_CHANGE, else the git branch
+    20261128T121530Z-plan/          one entry per run, UTC
+      call.json                     arguments, routing, timings, exit code, every attempt
+      packet.md                     the review packet exactly as received
+      output.txt                    what the router printed (output.json with --format json)
+      01-reviewer-codex-<model>.md  one file per reviewer that replied (fallback-… for a fresh session)
+```
+
+A failed route leaves no reviewer file; its error is in `call.json` under
+`attempts`. A capture that cannot be written warns on stderr and never changes
+the review's result. Packets can hold unpublished code, so the directory is
+readable only by you; delete it when you are done debugging.
+
 ## Capability tiers 🧠🦆
 
 `--tier auto` uses a capable medium model normally and promotes reviews to a
@@ -128,6 +151,8 @@ RUBBER_DUCK_REVIEWERS
 RUBBER_DUCK_PANEL_TOOLS
 RUBBER_DUCK_NO_DISCOVERY
 RUBBER_DUCK_TIMEOUT_SECONDS
+RUBBER_DUCK_CAPTURE
+RUBBER_DUCK_CAPTURE_CHANGE
 ```
 
 ## Model catalog 📇🦆
@@ -178,7 +203,9 @@ immediately rather than repeating a failure a different model cannot fix.
   disabled is skipped rather than run with a shell.
 - The reviewer receives only the packet supplied on standard input.
 - `RUBBER_DUCK_CHILD=1` prevents recursive ducks summoning more ducks forever.
-- The router writes no repository files or review history.
+- The router writes no repository files or review history unless debug
+  capture is switched on, and then only under a self-ignoring
+  `.steves-rubber-duck/` directory.
 - Provider CLIs may retain their normal local account or session caches.
 - Review packets larger than 500 KB must be split by subsystem.
 

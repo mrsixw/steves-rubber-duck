@@ -26,6 +26,7 @@ SPEC.loader.exec_module(duck)
 # The router is split into the rubber_duck package. Patches go on the module
 # that owns a name, because a patch on the entry script does not reach callers.
 duck_agy = sys.modules["rubber_duck.harnesses.agy"]
+duck_capture = sys.modules["rubber_duck.capture"]
 duck_catalog = sys.modules["rubber_duck.catalog"]
 duck_discovery = sys.modules["rubber_duck.discovery"]
 duck_process = sys.modules["rubber_duck.process"]
@@ -164,7 +165,7 @@ class IsolatedEnvironmentMixin:
         patcher.start()
         self.addCleanup(patcher.stop)
         # A developer's own panel defaults must not change what these tests run.
-        for name in ("RUBBER_DUCK_REVIEWERS", "RUBBER_DUCK_PANEL_TOOLS"):
+        for name in ("RUBBER_DUCK_REVIEWERS", "RUBBER_DUCK_PANEL_TOOLS", "RUBBER_DUCK_CAPTURE", "RUBBER_DUCK_CAPTURE_CHANGE"):
             os.environ.pop(name, None)
 
 
@@ -1379,6 +1380,158 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         }
         for message, expected in cases.items():
             self.assertEqual(duck.classify_error(message), expected, message)
+
+
+
+class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
+    """Debug capture, driven through the CLI from a temporary working directory."""
+
+    def setUp(self):
+        super().setUp()
+        fake = FakeCliDirectory(("codex", "agy", "claude"))
+        self.addCleanup(fake.close)
+        patcher = mock.patch.dict(os.environ, {"PATH": f"{fake.path}:/usr/bin:/bin"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        workdir = tempfile.TemporaryDirectory()
+        self.addCleanup(workdir.cleanup)
+        self.workdir = Path(workdir.name).resolve()
+        previous = Path.cwd()
+        os.chdir(self.workdir)
+        self.addCleanup(os.chdir, previous)
+        self.root = self.workdir / duck_capture.CAPTURE_DIR_NAME
+
+    def enable(self, **environment: str) -> None:
+        patcher = mock.patch.dict(os.environ, {duck_capture.CAPTURE_ENV: "1", **environment})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def git_branch(self, branch: str) -> None:
+        subprocess.run(["git", "init", "-q", "-b", branch], cwd=self.workdir, check=True)
+
+    def only_entry(self, change: str) -> Path:
+        entries = sorted((self.root / change).iterdir())
+        self.assertEqual(len(entries), 1, entries)
+        return entries[0]
+
+    def read_call(self, entry: Path) -> dict:
+        return json.loads((entry / "call.json").read_text(encoding="utf-8"))
+
+    def test_capture_is_off_by_default(self):
+        code, _, stderr = run_main(ANTHROPIC_CALLER)
+        self.assertEqual(code, 0)
+        self.assertFalse(self.root.exists())
+        self.assertNotIn("Captured", stderr)
+
+    def test_falsy_environment_value_leaves_capture_off(self):
+        self.enable(**{duck_capture.CAPTURE_ENV: "0"})
+        run_main(ANTHROPIC_CALLER)
+        self.assertFalse(self.root.exists())
+
+    def test_capture_records_call_packet_and_reply(self):
+        self.enable()
+        self.git_branch("feat/9-contexts")
+        packet = "Review this plan\nwith two lines"
+        argv = [*ANTHROPIC_CALLER, "--format", "json"]
+        code, stdout, stderr = run_main(argv, packet)
+        self.assertEqual(code, 0)
+        entry = self.only_entry("feat-9-contexts")
+        self.assertRegex(entry.name, r"^\d{8}T\d{6}Z-plan$")
+        self.assertIn(str(entry), stderr)
+        self.assertEqual((entry / "packet.md").read_text(encoding="utf-8"), packet)
+        self.assertEqual((entry / "output.json").read_text(encoding="utf-8"), stdout)
+
+        call = self.read_call(entry)
+        self.assertEqual(call["argv"], argv)
+        self.assertEqual(call["caller"], "claude")
+        self.assertEqual(call["kind"], "plan")
+        self.assertEqual(call["change"], "feat-9-contexts")
+        self.assertEqual(call["exit_code"], 0)
+        self.assertEqual(call["version"], duck.skill_version())
+        self.assertEqual(len(call["reviews"]), 1)
+        review = call["reviews"][0]
+        self.assertEqual((review["reviewer"], review["role"]), ("codex", "reviewer"))
+        self.assertNotIn("review", review)
+        self.assertIn("QUACKS GOOD", (entry / review["file"]).read_text(encoding="utf-8"))
+        self.assertEqual((self.root / ".gitignore").read_text(encoding="utf-8").splitlines()[-1], "*")
+        self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), duck_capture.PRIVATE_DIR_MODE)
+        self.assertEqual(stat.S_IMODE((entry / "packet.md").stat().st_mode) & 0o077, 0)
+
+    def test_panel_writes_one_file_per_reviewer(self):
+        self.enable(**{duck_capture.CHANGE_ENV: "my change"})
+        code, _, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2"])
+        self.assertEqual(code, 0)
+        entry = self.only_entry("my-change")
+        call = self.read_call(entry)
+        self.assertEqual(sorted(item["reviewer"] for item in call["reviews"]), ["agy", "codex"])
+        self.assertEqual(len(list(entry.glob("0*-reviewer-*.md"))), 2)
+        self.assertTrue((entry / "output.txt").exists())
+
+    def test_fresh_session_review_is_recorded_as_fallback(self):
+        self.enable(FAKE_FAIL_TOOL="codex,agy,copilot")
+        for argv in ([], ["--reviewers", "2"]):
+            with self.subTest(argv=argv):
+                shutil.rmtree(self.root, ignore_errors=True)
+                code, _, _ = run_main([*ANTHROPIC_CALLER, *argv])
+                self.assertEqual(code, 0)
+                call = self.read_call(self.only_entry(duck_capture.NO_CHANGE))
+                self.assertEqual([(item["role"], item["reviewer"]) for item in call["reviews"]],
+                                 [("fallback", "claude")])
+
+    def test_failed_review_records_attempts_without_review_files(self):
+        self.enable(FAKE_FAIL_TOOL="codex,agy,claude")
+        code, _, _ = run_main(ANTHROPIC_CALLER)
+        self.assertEqual(code, 4)
+        entry = self.only_entry(duck_capture.NO_CHANGE)
+        call = self.read_call(entry)
+        self.assertEqual(call["exit_code"], 4)
+        self.assertEqual(call["reviews"], [])
+        self.assertTrue(call["attempts"])
+        self.assertEqual(list(entry.glob("0*.md")), [])
+
+    def test_flag_enables_and_overrides_environment(self):
+        run_main([*ANTHROPIC_CALLER, "--capture", "--change", "from-flag"])
+        self.only_entry("from-flag")
+        shutil.rmtree(self.root)
+        self.enable(**{duck_capture.CHANGE_ENV: "from-env"})
+        run_main([*ANTHROPIC_CALLER, "--no-capture"])
+        self.assertFalse(self.root.exists())
+        run_main([*ANTHROPIC_CALLER, "--change", "from-flag"])
+        self.only_entry("from-flag")
+
+    def test_runs_in_the_same_second_get_separate_entries(self):
+        self.enable()
+        run_main(ANTHROPIC_CALLER)
+        run_main(ANTHROPIC_CALLER)
+        self.assertEqual(len(list((self.root / duck_capture.NO_CHANGE).iterdir())), 2)
+
+    def test_unwritable_capture_warns_and_keeps_the_result(self):
+        self.enable()
+        self.root.write_text("not a directory", encoding="utf-8")
+        code, stdout, stderr = run_main(ANTHROPIC_CALLER)
+        self.assertEqual(code, 0)
+        self.assertIn("QUACKS GOOD", stdout)
+        self.assertIn("Capture not written", stderr)
+
+    def test_dangling_change_symlink_warns_instead_of_looping(self):
+        self.enable(**{duck_capture.CHANGE_ENV: "broken"})
+        self.root.mkdir()
+        (self.root / "broken").symlink_to(self.workdir / "missing")
+        code, _, stderr = run_main(ANTHROPIC_CALLER)
+        self.assertEqual(code, 0)
+        self.assertIn("Capture not written", stderr)
+
+    def test_long_change_names_are_bounded(self):
+        self.assertEqual(len(duck_capture.safe_name("x" * 500)), duck_capture.MAX_NAME_LENGTH)
+
+    def test_detached_head_names_the_commit(self):
+        self.git_branch("main")
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        with mock.patch.dict(os.environ, env):
+            subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.workdir, check=True)
+            subprocess.run(["git", "checkout", "-q", "--detach"], cwd=self.workdir, check=True)
+        self.assertRegex(duck_capture.detect_change(self.workdir), r"^detached-[0-9a-f]+$")
 
 
 if __name__ == "__main__":

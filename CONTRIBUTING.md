@@ -33,6 +33,7 @@ lives in the `rubber_duck` package next to it, one concern per module:
 | `routing` | Route order, model step-down, error classification, one review |
 | `panel` | Multi-reviewer panels |
 | `report` | `--check`, `--list-models` and review rendering |
+| `capture` | Debug capture of each interaction under `.steves-rubber-duck/` |
 | `cli` | Arguments and `main` |
 
 A change to how one CLI is invoked belongs in its harness module. Tests patch
