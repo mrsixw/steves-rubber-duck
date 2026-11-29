@@ -1438,7 +1438,7 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def enable(self, **environment: str) -> None:
         """Switch capture on through the environment, plus any extra variables."""
 
-        patcher = mock.patch.dict(os.environ, {duck_constants.CAPTURE_ENV: "1", **environment})
+        patcher = mock.patch.dict(os.environ, {"RUBBER_DUCK_CAPTURE": "1", **environment})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -1466,7 +1466,7 @@ class CaptureTests(IsolatedEnvironmentMixin, unittest.TestCase):
         self.assertNotIn("Captured", stderr)
 
     def test_falsy_environment_value_leaves_capture_off(self):
-        self.enable(**{duck_constants.CAPTURE_ENV: "0"})
+        self.enable(RUBBER_DUCK_CAPTURE="0")
         run_main(ANTHROPIC_CALLER)
         self.assertFalse(self.root.exists())
 

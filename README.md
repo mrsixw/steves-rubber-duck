@@ -126,7 +126,7 @@ outside a repo. They never spread across the filesystem.
   <change>/                         --change, else the git branch, detached-<sha>, or no-repo
     20261128T121530Z-plan/          one entry per run, UTC
       summary.md                    readable account: goal, repo, cwd, branch, commit, dirty, reviewers, failures
-      call.json                     the same, machine-readable, plus arguments, timings and every attempt
+      call.json                     the same run, machine-readable: raw argv, exact timestamps, structured attempts
       packet.md                     the review packet exactly as received
       output.txt                    what the router printed (output.json with --format json)
       01-reviewer-codex-<model>.md  one file per reviewer that replied (fallback-… for a fresh session)
