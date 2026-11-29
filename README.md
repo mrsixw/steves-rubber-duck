@@ -109,6 +109,18 @@ git diff --no-ext-diff | python3 scripts/steves_rubber_duck.py \
 Use `--format json` for automation. Human output is deliberately duck-heavy;
 JSON field names remain conventional and stable. 🦆🤝🤖
 
+### Exit codes 🚦🦆
+
+Scripts and CI can branch on the exit status. The names are `ExitCode` in
+`scripts/rubber_duck/constants.py`.
+
+| Code | Name | Meaning |
+| --- | --- | --- |
+| 0 | `OK` | A review ran, or `--check` / `--list-models` reported. A panel counts as `OK` if at least one reviewer or the fallback replied. |
+| 2 | `USAGE` | Bad arguments or an unusable packet: a missing `--caller` or `--kind`, an empty or oversized packet, or invalid reviewer or panel settings. Nothing was sent to a model. |
+| 4 | `UNAVAILABLE` | Every route failed, so no review came back. The failed attempts are printed. |
+| 5 | `NESTED` | Refused because `RUBBER_DUCK_CHILD=1` is set: a duck may not call another duck. |
+
 ### Debug capture 📼🦆
 
 `--capture` (or `RUBBER_DUCK_CAPTURE=1`) records every interaction, so you can
