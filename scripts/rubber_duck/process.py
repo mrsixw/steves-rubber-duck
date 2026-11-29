@@ -9,6 +9,8 @@ import tempfile
 from collections import deque
 from pathlib import Path
 
+from rubber_duck.constants import CHILD_ENV, CHILD_VALUE
+
 
 def run_process(
     command: list[str],
@@ -30,7 +32,7 @@ def run_process(
     """
 
     environment = os.environ.copy()
-    environment["RUBBER_DUCK_CHILD"] = "1"
+    environment[CHILD_ENV] = CHILD_VALUE
     with (
         tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stdout_file,
         tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stderr_file,

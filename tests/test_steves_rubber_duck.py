@@ -308,7 +308,7 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with mock.patch.dict(os.environ, {"RUBBER_DUCK_CHILD": "1"}):
             with redirect_stderr(stderr):
                 code = duck.main(["--caller", "codex", "--kind", "plan"])
-        self.assertEqual(code, 5)
+        self.assertEqual(code, duck.ExitCode.NESTED)
         self.assertIn("Nested rubber-duck review refused", stderr.getvalue())
 
     def test_check_json_is_machine_readable(self):
@@ -316,7 +316,7 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with mock.patch.object(duck_report, "probe_tools", return_value=[{"tool": "claude", "installed": True, "status": "authenticated"}]):
             with redirect_stdout(stdout):
                 code = duck.main(["--check", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertEqual(json.loads(stdout.getvalue())["providers"][0]["tool"], "claude")
 
     def test_json_success_preserves_structured_metadata(self):
@@ -861,7 +861,7 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with redirect_stdout(stdout):
             code = duck.main(["--list-models", "--format", "json"])
         report = json.loads(stdout.getvalue())
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertEqual(set(report["tools"]), set(duck.TOOLS))
         self.assertFalse(report["stale"])
 
@@ -870,7 +870,7 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         with redirect_stdout(stdout):
             code = duck.main(["--list-models"])
         rendered = stdout.getvalue()
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         for tool in duck.TOOLS:
             self.assertIn(tool, rendered)
 
@@ -1113,7 +1113,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_default_stays_single_reviewer(self):
         self.with_tools(("codex", "agy"))
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual(payload["reviewer"], "codex")
         self.assertNotIn("reviews", payload)
@@ -1121,7 +1121,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_panel_runs_one_reviewer_per_family(self):
         self.with_tools(("codex", "agy"))
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual(
             [(item["reviewer"], item["family"]) for item in payload["reviews"]],
@@ -1147,7 +1147,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         self.with_tools(("codex", "copilot"))
         log = self.call_log()
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         copilot = payload["reviews"][1]
         self.assertEqual((copilot["reviewer"], copilot["family"]), ("copilot", "google"))
@@ -1159,7 +1159,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         first, second = (choice.model for choice in duck.configured_models("copilot", "google", "medium")[:2])
         self.with_tools(("codex", "copilot"), FAKE_PLAN_LIMIT_MODEL=first)
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual(payload["reviews"][1]["model"], second)
         self.assertIn(
@@ -1204,13 +1204,13 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_partial_panel_explains_the_empty_slot(self):
         self.with_tools(("codex",))
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertIn("🦆🦆 Panel: 1/2 (codex openai) — google slot: agy: agy is not installed", stdout)
 
     def test_empty_panel_falls_back_to_a_disclosed_fresh_session(self):
         self.with_tools(("claude",))
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual((payload["achieved"], payload["reviews"]), (0, []))
         self.assertEqual(payload["fallback"]["reviewer"], "claude")
@@ -1222,11 +1222,11 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_nothing_available_is_unavailable(self):
         self.with_tools(())
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--format", "json"])
-        self.assertEqual(code, 4)
+        self.assertEqual(code, duck.ExitCode.UNAVAILABLE)
         self.assertEqual(json.loads(stdout)["status"], "unavailable")
 
         code, text, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2"])
-        self.assertEqual(code, 4)
+        self.assertEqual(code, duck.ExitCode.UNAVAILABLE)
         self.assertIn("🫠🦆 Panel: 0/2 — no reviewer or fallback succeeded", text)
         self.assertIn("   - openai slot: codex: codex is not installed", text)
         self.assertIn("Perform an in-session self-critique", text)
@@ -1276,28 +1276,28 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         ):
             with mock.patch.dict(os.environ, environment):
                 code, _, stderr = run_main([*ANTHROPIC_CALLER, *argv])
-            self.assertEqual(code, 2, argv)
+            self.assertEqual(code, duck.ExitCode.USAGE, argv)
             self.assertIn("positive integer or 'all'", stderr)
 
     def test_forced_reviewer_conflicts_with_an_explicit_panel(self):
         self.with_tools(("codex",))
         for count in ("1", "2"):
             code, _, stderr = run_main([*ANTHROPIC_CALLER, "--reviewer", "codex", "--reviewers", count])
-            self.assertEqual(code, 2, count)
+            self.assertEqual(code, duck.ExitCode.USAGE, count)
             self.assertIn("cannot be combined", stderr)
 
     def test_forced_reviewer_overrides_an_environment_panel_default(self):
         for value in ("2", "lots"):
             self.with_tools(("codex", "agy"), RUBBER_DUCK_REVIEWERS=value)
             code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewer", "agy", "--format", "json"])
-            self.assertEqual(code, 0, value)
+            self.assertEqual(code, duck.ExitCode.OK, value)
             self.assertEqual(json.loads(stdout)["reviewer"], "agy")
 
     def test_panel_tools_restrict_which_clis_review(self):
         self.with_tools(("codex", "copilot"))
         log = self.call_log()
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--reviewers", "2", "--panel-tools", "codex"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertIn("🦆🦆 Panel: 1/1 (requested 2; 1 family available) (codex openai)", stdout)
         self.assertEqual(list(log.glob("copilot-*")), [])
 
@@ -1328,7 +1328,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         code, stdout, _ = run_main(
             [*ANTHROPIC_CALLER, "--reviewers", "2", "--panel-tools", "codex", "--format", "json"]
         )
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         payload = json.loads(stdout)
         self.assertEqual(payload["achieved"], 0)
         self.assertEqual(payload["fallback"]["reviewer"], "claude")
@@ -1342,7 +1342,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
     def test_panel_tools_environment_is_ignored_for_a_single_reviewer(self):
         self.with_tools(("codex",), RUBBER_DUCK_PANEL_TOOLS="nonsense")
         code, stdout, _ = run_main([*ANTHROPIC_CALLER, "--format", "json"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, duck.ExitCode.OK)
         self.assertEqual(json.loads(stdout)["reviewer"], "codex")
 
     def test_invalid_panel_tools_are_usage_errors(self):
@@ -1357,7 +1357,7 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         for argv, environment, message in cases:
             with mock.patch.dict(os.environ, environment):
                 code, _, stderr = run_main([*ANTHROPIC_CALLER, *argv])
-            self.assertEqual(code, 2, argv)
+            self.assertEqual(code, duck.ExitCode.USAGE, argv)
             self.assertIn(message, stderr, argv)
 
     def test_error_classification(self):
