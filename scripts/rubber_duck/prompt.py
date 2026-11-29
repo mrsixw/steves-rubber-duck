@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import secrets
 
+from rubber_duck.constants import CHILD_ENV, CHILD_VALUE
+
 
 def build_review_prompt(kind: str, artifact: str) -> str:
     """Construct the critic prompt around an untrusted review packet.
@@ -27,7 +29,7 @@ def build_review_prompt(kind: str, artifact: str) -> str:
     delimiter = f"REVIEW_PACKET_{secrets.token_hex(16).upper()}"
     while delimiter in artifact:
         delimiter = f"REVIEW_PACKET_{secrets.token_hex(16).upper()}"
-    return f"""RUBBER_DUCK_CHILD=1
+    return f"""{CHILD_ENV}={CHILD_VALUE}
 You are Steve's Rubber Duck, a read-only Cardboard Engineer providing an independent critique. 🦆📦
 
 Do not invoke another AI, agent, skill, or tool. Do not edit files or run commands.

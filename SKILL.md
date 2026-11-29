@@ -146,5 +146,8 @@ If every slot fails, a disclosed fresh-session review runs instead.
 - Summarize the key findings and resulting decisions; do not dump the full
   critique unless requested.
 
-If every route fails, perform an explicit in-session self-critique and disclose
-the degraded review with `🫠🦆` rather than blocking completion.
+If every route fails (exit 4, `UNAVAILABLE`), perform an explicit in-session
+self-critique and disclose the degraded review with `🫠🦆` rather than blocking
+completion. Exit 2 (`USAGE`) means the call itself was wrong: fix the arguments
+or split the packet and retry. Exit 5 (`NESTED`) means you are already inside a
+duck review: never retry it.

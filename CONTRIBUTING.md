@@ -24,7 +24,8 @@ lives in the `rubber_duck` package next to it, one concern per module:
 
 | Module | Owns |
 | --- | --- |
-| `common` | Shared constants, data classes and `RubberDuckError` |
+| `constants` | Every name or value more than one module, or a test, must agree on: environment variable names, `ExitCode`, limits |
+| `common` | Routing tables (tools, families, complementary order), data classes and `RubberDuckError` |
 | `catalog` | Loading `data/models.json`, model choice per route, effort flags |
 | `discovery` | Runtime model listing for CLIs that support it, with its cache |
 | `process` | Bounded child processes and timeout cleanup |
@@ -34,6 +35,13 @@ lives in the `rubber_duck` package next to it, one concern per module:
 | `panel` | Multi-reviewer panels |
 | `report` | `--check`, `--list-models` and review rendering |
 | `cli` | Arguments and `main` |
+
+A constant used by one module stays at the top of that module; once a second
+module or a test needs it, it moves to `constants`. Never write an environment
+variable name or an exit code as a bare literal in the router. Tests assert
+exit codes through `ExitCode`, but spell environment variable names out in
+full on purpose: those names are the documented interface, so a test that
+reads them from `constants` would let an accidental rename pass.
 
 A change to how one CLI is invoked belongs in its harness module. Tests patch
 the module that owns a name, such as `rubber_duck.process.run_process`, because

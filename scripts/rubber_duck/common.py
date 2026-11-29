@@ -46,12 +46,6 @@ DIRECT_TOOL_BY_FAMILY = {
 }
 
 
-MAX_INPUT_BYTES = 500_000
-
-
-DEFAULT_TIMEOUT_SECONDS = 180
-
-
 class RubberDuckError(RuntimeError):
     """Raised when a review request cannot be prepared or executed.
 

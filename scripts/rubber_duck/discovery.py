@@ -14,6 +14,7 @@ from pathlib import Path
 from rubber_duck import process
 from rubber_duck.catalog import load_catalog
 from rubber_duck.common import ModelChoice
+from rubber_duck.constants import ENABLED_VALUE, NO_DISCOVERY_ENV
 
 
 DISCOVERY_TTL_SECONDS = 24 * 60 * 60
@@ -98,7 +99,7 @@ def discover_models(tool: str, executable: str, timeout_seconds: int) -> list[st
     """
 
     command = load_catalog()["tools"].get(tool, {}).get("discovery")
-    if not command or os.environ.get("RUBBER_DUCK_NO_DISCOVERY") == "1":
+    if not command or os.environ.get(NO_DISCOVERY_ENV) == ENABLED_VALUE:
         return []
     cached = read_discovery_cache(tool)
     if cached is not None:
