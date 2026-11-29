@@ -139,6 +139,8 @@ def perform_panel(
     target = resolve_panel_size(requested, len(slots))
 
     def run_slot(slot: tuple[str, list[Candidate]]) -> SlotOutcome:
+        """Fill one family's slot, rejecting a review whose family is unproven."""
+
         family, routes = slot
         result, attempts = run_routes(routes, request, artifact)
         if result and result.independence != "cross-family":

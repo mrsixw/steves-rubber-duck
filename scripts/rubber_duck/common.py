@@ -60,6 +60,8 @@ class RubberDuckError(RuntimeError):
     """
 
     def __init__(self, message: str, *, model: str | None = None) -> None:
+        """Record the failure message and the model being attempted, if any."""
+
         super().__init__(message)
         self.model = model
 
