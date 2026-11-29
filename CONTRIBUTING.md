@@ -43,6 +43,13 @@ exit codes through `ExitCode`, but spell environment variable names out in
 full on purpose: those names are the documented interface, so a test that
 reads them from `constants` would let an accidental rename pass.
 
+Every function, method and class has a docstring, private helpers and nested
+functions included. Use the Google style already in the code (`Args:`,
+`Returns:`, `Raises:`) when there is anything to say beyond one line. In the
+tests, fixtures, fakes, helpers and test classes need one too; test cases
+(`test_*`) may skip it, because their names state the behaviour.
+`DocstringTests` fails the suite on any that is missing.
+
 A change to how one CLI is invoked belongs in its harness module. Tests patch
 the module that owns a name, such as `rubber_duck.process.run_process`, because
 a patch on the entry script does not reach the callers.

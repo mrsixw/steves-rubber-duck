@@ -126,6 +126,8 @@ class FakeCliDirectory:
     """Create selectable fake reviewer executables for integration tests."""
 
     def __init__(self, tools: tuple[str, ...]) -> None:
+        """Write one fake executable per tool into a fresh temporary directory."""
+
         self._temporary = tempfile.TemporaryDirectory()
         self.path = Path(self._temporary.name)
         for tool in tools:
@@ -155,7 +157,11 @@ def request(**overrides) -> duck.ReviewRequest:
 
 
 class IsolatedEnvironmentMixin:
+    """Shield each test from the developer's real cache and duck settings."""
+
     def setUp(self):
+        """Point discovery at a throwaway cache and clear panel defaults."""
+
         # Point discovery at a throwaway cache so tests never read or write the
         # developer's real ~/.cache entry, which would make results order-dependent.
         cache = tempfile.TemporaryDirectory()
@@ -169,6 +175,7 @@ class IsolatedEnvironmentMixin:
 
 
 class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
+    """Routing, prompting, model choice and the single-reviewer CLI."""
 
     def test_auto_tier_uses_high_for_security(self):
         self.assertEqual(duck.resolve_tier("auto", "plan", "Change authentication permissions"), "high")
@@ -354,6 +361,8 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
             run_help_completed = subprocess.CompletedProcess(["agy", "run", "--help"], 0, "--prompt --model --sandbox", "")
             
             def fake_run(args, **kwargs):
+                """Answer agy's two help probes and refuse anything else."""
+
                 if args == ["agy", "--help"]:
                     return help_completed
                 if args == ["agy", "run", "--help"]:
@@ -736,6 +745,8 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         # attempted. The first call here never reaches "last", so attributing
         # the failure to the route's last configured model would be wrong.
         def fake_run(command, **kwargs):
+            """Fail every review call, as if the executable vanished mid-route."""
+
             if command[1:3] == ["auth", "status"]:
                 return subprocess.CompletedProcess(command, 0, '{"loggedIn": true}', "")
             raise OSError("executable vanished")
@@ -778,6 +789,8 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
         # step-down path as a model's own "unknown model" rejection, trying
         # the next model instead of ending the route immediately.
         def fake_run(command, **kwargs):
+            """Reject the first model as unknown and accept the second."""
+
             if command[1:3] == ["auth", "status"]:
                 return subprocess.CompletedProcess(command, 0, '{"loggedIn": true}', "")
             if "second" in command:
@@ -933,6 +946,8 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
             real_run = duck.run_process
 
             def capture(command, **kwargs):
+                """Record the first command run, then run it for real."""
+
                 recorded.setdefault("command", command)
                 return real_run(command, **kwargs)
 
@@ -960,6 +975,8 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
             real_run = duck.run_process
 
             def capture(command, **kwargs):
+                """Record the first command run, then run it for real."""
+
                 recorded.setdefault("command", command)
                 return real_run(command, **kwargs)
 
@@ -988,6 +1005,8 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
             real_run = duck.run_process
 
             def capture(command, **kwargs):
+                """Record every command run, then run it for real."""
+
                 commands.append(command)
                 return real_run(command, **kwargs)
 
@@ -1032,6 +1051,8 @@ class RouterTests(IsolatedEnvironmentMixin, unittest.TestCase):
             real_run = duck.run_process
 
             def capture(command, **kwargs):
+                """Record the first command run, then run it for real."""
+
                 recorded.setdefault("command", command)
                 return real_run(command, **kwargs)
 
@@ -1379,6 +1400,27 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
         }
         for message, expected in cases.items():
             self.assertEqual(duck.classify_error(message), expected, message)
+
+
+class DocstringTests(unittest.TestCase):
+    """Every function and class is documented, private ones and test helpers included.
+
+    Test cases (``test_*``) are exempt: their names already state the behaviour.
+    """
+
+    def test_every_function_has_a_docstring(self):
+        import ast
+
+        missing = []
+        for path in sorted([*SCRIPT.parent.rglob("*.py"), *Path(__file__).resolve().parent.rglob("*.py")]):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                if node.name.startswith("test_") or ast.get_docstring(node):
+                    continue
+                missing.append(f"{path.relative_to(SCRIPT.parent.parent)}:{node.lineno} {node.name}")
+        self.assertEqual(missing, [], "add a docstring to each of these")
 
 
 if __name__ == "__main__":

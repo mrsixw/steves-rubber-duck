@@ -99,6 +99,8 @@ def candidate_routes(request: ReviewRequest, artifact: str) -> list[Candidate]:
     complementary = COMPLEMENTARY_FAMILIES[caller_family]
 
     def route(tool: str, family: str, independence: str) -> Candidate:
+        """Build a route at this request's resolved tier."""
+
         return build_route(tool, family, tier, independence)
 
     if request.reviewer != "auto":
