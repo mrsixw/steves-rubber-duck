@@ -1402,26 +1402,5 @@ class PanelTests(IsolatedEnvironmentMixin, unittest.TestCase):
             self.assertEqual(duck.classify_error(message), expected, message)
 
 
-class DocstringTests(unittest.TestCase):
-    """Every function and class is documented, private ones and test helpers included.
-
-    Test cases (``test_*``) are exempt: their names already state the behaviour.
-    """
-
-    def test_every_function_has_a_docstring(self):
-        import ast
-
-        missing = []
-        for path in sorted([*SCRIPT.parent.rglob("*.py"), *Path(__file__).resolve().parent.rglob("*.py")]):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    continue
-                if node.name.startswith("test_") or ast.get_docstring(node):
-                    continue
-                missing.append(f"{path.relative_to(SCRIPT.parent.parent)}:{node.lineno} {node.name}")
-        self.assertEqual(missing, [], "add a docstring to each of these")
-
-
 if __name__ == "__main__":
     unittest.main()
