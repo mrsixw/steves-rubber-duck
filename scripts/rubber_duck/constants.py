@@ -1,7 +1,7 @@
 """Every name and value more than one place must agree on, defined once.
 
-Environment variables, the recursion marker, exit codes and shared limits
-live here so that the router, the reviewer prompt and the tests read one
+Environment variables, the recursion marker, exit codes and the debug-capture
+layout live here so that the router, the reviewer prompt and the tests read one
 definition. Routing tables (tools, families, complementary order) are domain
 data and stay in ``common``.
 """
@@ -40,9 +40,28 @@ CODEX_MODEL_ENV = f"{ENV_PREFIX}_CODEX_MODEL"
 NO_DISCOVERY_ENV = f"{ENV_PREFIX}_NO_DISCOVERY"
 ENABLED_VALUE = "1"
 
+# Debug capture switch. Overridden by --capture / --no-capture.
+CAPTURE_ENV = f"{ENV_PREFIX}_CAPTURE"
+
+# Values of CAPTURE_ENV, in any case, that switch capture on.
+TRUTHY_VALUES = ("1", "true", "yes", "on")
+
 # Suffixes of the per-route override RUBBER_DUCK_<TOOL>_<FAMILY>_<TIER>_<SUFFIX>.
 ROUTE_MODEL_SUFFIX = "MODEL"
 ROUTE_EFFORT_SUFFIX = "EFFORT"
+
+# Directory debug captures are written to, at the top level of the repo under
+# review, or in the home directory outside a repo.
+CAPTURE_DIR_NAME = ".steves-rubber-duck"
+
+# Captures can hold unpublished code, so only the owner may read them.
+CAPTURE_DIR_MODE = 0o700
+
+# Change directory used outside a git repo, or when git cannot name the change.
+NO_REPO = "no-repo"
+
+# Longest change or file name written, well inside the 255-byte filesystem limit.
+MAX_NAME_LENGTH = 120
 
 # Largest review packet accepted on stdin, in bytes.
 MAX_INPUT_BYTES = 500_000

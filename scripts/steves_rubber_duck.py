@@ -40,6 +40,8 @@ from rubber_duck.common import (  # noqa: F401
     TOOLS,
 )
 from rubber_duck.constants import (  # noqa: F401
+    CAPTURE_DIR_NAME,
+    CAPTURE_ENV,
     CHILD_ENV,
     DEFAULT_TIMEOUT_SECONDS,
     ExitCode,
