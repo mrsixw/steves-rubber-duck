@@ -1,6 +1,6 @@
 ---
 name: steves-rubber-duck
-description: Obtain a read-only second opinion from a separate capable AI model on implementation plans, completed code changes, and text about to be published as the user. Use automatically before presenting or implementing a substantial plan, before declaring a change complete, and before publishing a PR description, comment, or ticket update; use explicitly when asked to rubber-duck, critique, review, or get a second opinion. Never invoke from an existing RUBBER_DUCK_CHILD review.
+description: Read-only second opinion from a separate AI model on the agent's own plans, finished changes and text to be published as the user. Use automatically before presenting a substantial plan, declaring a change complete, or publishing a PR body, comment or ticket update, and when asked to rubber-duck, critique or second-opinion one. Not for reviewing someone else's PR (use pr-review). Never invoke from a RUBBER_DUCK_CHILD review.
 ---
 
 # Steve's Rubber Duck 🦆
