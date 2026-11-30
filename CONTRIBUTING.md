@@ -24,7 +24,7 @@ lives in the `rubber_duck` package next to it, one concern per module:
 
 | Module | Owns |
 | --- | --- |
-| `constants` | Every name or value more than one module, or a test, must agree on: environment variable names, `ExitCode`, limits |
+| `constants` | Every name or value more than one module, or a test, must agree on: environment variable names, `ExitCode`, limits, the capture directory |
 | `common` | Routing tables (tools, families, complementary order), data classes and `RubberDuckError` |
 | `catalog` | Loading `data/models.json`, model choice per route, effort flags |
 | `discovery` | Runtime model listing for CLIs that support it, with its cache |
@@ -34,6 +34,7 @@ lives in the `rubber_duck` package next to it, one concern per module:
 | `routing` | Route order, model step-down, error classification, one review |
 | `panel` | Multi-reviewer panels |
 | `report` | `--check`, `--list-models` and review rendering |
+| `capture` | Debug capture of each interaction under the repo's top level or `~` |
 | `cli` | Arguments and `main` |
 
 A constant used by one module stays at the top of that module; once a second

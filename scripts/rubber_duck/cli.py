@@ -6,9 +6,11 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 # Imported under an alias because main() has a local named ``report``.
 from rubber_duck import report as report_module
+from rubber_duck.capture import capture_context, capture_enabled, write_capture
 from rubber_duck.catalog import (
     CATALOG_STALE_DAYS,
     catalog_age_days,
@@ -22,6 +24,7 @@ from rubber_duck.common import (
     TOOLS,
 )
 from rubber_duck.constants import (
+    CAPTURE_ENV,
     CHILD_ENV,
     CHILD_VALUE,
     DEFAULT_REVIEWERS,
@@ -40,7 +43,7 @@ from rubber_duck.report import (
     render_panel,
     render_success,
 )
-from rubber_duck.routing import perform_review
+from rubber_duck.routing import perform_review, resolve_tier
 
 
 def parse_reviewer_count(value: str) -> int | str:
@@ -98,6 +101,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         type=int,
         default=int(os.environ.get(TIMEOUT_SECONDS_ENV, DEFAULT_TIMEOUT_SECONDS)),
     )
+    parser.add_argument(
+        "--capture",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Debug mode: record the call, packet and each reply under .steves-rubber-duck at the "
+        "repo's top level, or in ~ outside a repo "
+        f"(default: {CAPTURE_ENV}, else off)",
+    )
+    parser.add_argument(
+        "--change",
+        default=None,
+        help="Directory grouping captures for one change (default: the current git branch)",
+    )
     parser.add_argument("--format", dest="output_format", choices=("text", "json"), default="text")
     parser.add_argument("--version", action="version", version=f"steves-rubber-duck {skill_version()} 🦆")
     parser.add_argument("--check", action="store_true", help="Report provider capability without model calls")
@@ -113,7 +129,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint."""
 
-    args = parse_args(argv or sys.argv[1:])
+    argv = argv or sys.argv[1:]
+    args = parse_args(argv)
     if args.list_models:
         report = catalog_report()
         print(json.dumps(report, indent=2) if args.output_format == "json" else render_catalog(report))
@@ -205,21 +222,58 @@ def main(argv: list[str] | None = None) -> int:
         reviewer=args.reviewer,
         timeout_seconds=args.timeout_seconds,
     )
-    if reviewers != 1:
-        if allowed_tools is not None and not panel_slots(request, artifact, allowed_tools):
-            print(
-                f"error: panel tools {','.join(allowed_tools)} only serve the caller's own "
-                f"family ({caller_family}), so no independent reviewer is possible",
-                file=sys.stderr,
-            )
-            return ExitCode.USAGE
-        panel = perform_panel(request, artifact, reviewers, allowed_tools)
-        print(render_panel(panel, args.output_format))
-        return ExitCode.OK if panel.reviews or panel.fallback else ExitCode.UNAVAILABLE
+    if reviewers != 1 and allowed_tools is not None and not panel_slots(request, artifact, allowed_tools):
+        print(
+            f"error: panel tools {','.join(allowed_tools)} only serve the caller's own "
+            f"family ({caller_family}), so no independent reviewer is possible",
+            file=sys.stderr,
+        )
+        return ExitCode.USAGE
 
-    result, attempts = perform_review(request, artifact)
-    if result:
-        print(render_success(result, attempts, args.output_format))
-        return ExitCode.OK
-    print(render_failure(attempts, args.output_format))
-    return ExitCode.UNAVAILABLE
+    capturing = capture_enabled(args.capture)
+    context = capture_context(args.change) if capturing else None
+    started = datetime.now(timezone.utc)
+    if reviewers != 1:
+        panel = perform_panel(request, artifact, reviewers, allowed_tools)
+        output = render_panel(panel, args.output_format)
+        code = ExitCode.OK if panel.reviews or panel.fallback else ExitCode.UNAVAILABLE
+        reviews = [("reviewer", result) for result in panel.reviews]
+        if panel.fallback:
+            reviews.append(("fallback", panel.fallback))
+        attempts = panel.attempts
+    else:
+        result, attempts = perform_review(request, artifact)
+        output = render_success(result, attempts, args.output_format) if result else render_failure(
+            attempts, args.output_format
+        )
+        code = ExitCode.OK if result else ExitCode.UNAVAILABLE
+        role = "fallback" if result and result.independence == "fresh-session" else "reviewer"
+        reviews = [(role, result)] if result else []
+    print(output)
+
+    if context is not None:
+        write_capture(
+            context=context,
+            started=started,
+            call={
+                "version": skill_version(),
+                "argv": argv,
+                "caller": request.caller,
+                "caller_family": request.caller_family,
+                "kind": request.kind,
+                "tier_requested": request.tier,
+                "tier": resolve_tier(request.tier, request.kind, artifact),
+                "reviewer": request.reviewer,
+                "reviewers_requested": reviewers,
+                "panel_tools": list(allowed_tools) if allowed_tools is not None else None,
+                "timeout_seconds": request.timeout_seconds,
+                "output_format": args.output_format,
+            },
+            packet=artifact,
+            reviews=reviews,
+            attempts=attempts,
+            output=output,
+            output_format=args.output_format,
+            exit_code=int(code),
+        )
+    return code

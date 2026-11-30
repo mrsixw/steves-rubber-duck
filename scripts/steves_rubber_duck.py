@@ -40,11 +40,9 @@ from rubber_duck.common import (  # noqa: F401
     TOOLS,
 )
 from rubber_duck.constants import (  # noqa: F401
-    CHILD_ENV,
     DEFAULT_TIMEOUT_SECONDS,
     ExitCode,
     MAX_INPUT_BYTES,
-    route_env,
 )
 from rubber_duck.catalog import (  # noqa: F401
     _BUILTIN_CATALOG,
